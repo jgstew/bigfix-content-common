@@ -1,0 +1,10 @@
+{
+  "$comment": [
+    "Config for the editorconfig-checker hook in .pre-commit-config.yaml.",
+    "IndentSize is off because ruff-format governs Python indentation,",
+    "including docstring continuation lines that are not a multiple of 4."
+  ],
+  "Disable": {
+    "IndentSize": true
+  }
+}
