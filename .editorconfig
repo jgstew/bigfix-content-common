@@ -1,0 +1,27 @@
+# Check http://editorconfig.org for more information
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+trim_trailing_whitespace = true
+indent_style = space
+insert_final_newline = true
+
+[*.py]
+indent_size = 4
+
+[*.{yaml,yml,json}]
+indent_size = 2
+
+[*.toml]
+indent_size = 4
+
+[*.{bes,bes.mustache,bes.template}]
+# BES files are XML, but the `actionscript` tag text must use CRLF
+end_of_line = crlf
+indent_style = tab
+indent_size = 3
+
+[*.{bat,cmd}]
+end_of_line = crlf

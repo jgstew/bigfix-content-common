@@ -1,0 +1,12 @@
+---
+extends: default
+
+rules:
+  # GitHub Actions' `on:` key trips this rule
+  truthy:
+    level: warning
+  line-length:
+    max: 88
+    level: warning
+  new-lines:
+    level: warning
