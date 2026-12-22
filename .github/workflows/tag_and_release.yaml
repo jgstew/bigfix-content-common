@@ -6,10 +6,18 @@
 #   version -> [test, pre-commit] -> tag -> build -> publish -> github-release
 #
 # PyPI is reached through Trusted Publishing (OIDC): there is no API token to
-# store. It needs, once, a PyPI (pending) publisher for this repository with
-# workflow `tag_and_release.yaml` and environment `pypi`, and a `pypi`
-# environment in the repository settings. Only the `publish` job runs in that
-# environment and only it can mint an OIDC token.
+# store. It needs, once:
+#   - a PyPI (pending) publisher for this repository with workflow
+#     `tag_and_release.yaml` and environment `pypi`;
+#   - a `pypi` environment in the repository settings whose deployment
+#     branches are limited to `main` (optionally with a required reviewer).
+# The branch limit is not optional. PyPI checks the repository, workflow file
+# and environment, not the branch, and the main-only guard below lives in this
+# file, so anyone who can push a branch could dispatch a copy without it. The
+# environment rule is enforced by GitHub, outside the file. (A `pypi`
+# environment that doesn't exist yet is created on first use, unprotected.)
+# Only the `publish` job runs in that environment, and only it can mint an
+# OIDC token.
 name: Tag and Release
 
 on:
@@ -24,8 +32,9 @@ on:
       - ".github/workflows/tag_and_release.yaml"
       - ".github/workflows/test.yaml"
       - ".github/workflows/pre-commit.yaml"
-  # re-run path for a release that failed part-way; every job below is
-  # idempotent, and nothing happens if the version is already on PyPI
+  # Re-run path for a release that failed part-way. Every job checks what is
+  # already done (tag, each file on PyPI, the GitHub release) and does only the
+  # rest; nothing happens once all of it exists.
   workflow_dispatch:
 
 # The called test and pre-commit workflows need to read the repository. Jobs
@@ -34,12 +43,14 @@ permissions:
   contents: read
 
 concurrency:
-  # One release at a time, repo-wide, and never cancel one mid-flight.
-  group: release
+  # One release at a time, and never cancel one mid-flight. Keyed on the ref
+  # so a stray dispatch from another branch (a no-op, see `version`) can't
+  # replace a pending run on main.
+  group: release-${{ github.ref }}
 
 jobs:
   version:
-    name: Is this version unreleased?
+    name: What is left to release?
     runs-on: ubuntu-latest
     # fork guard, and main guard: workflow_dispatch can start from any branch
     if: >-
@@ -47,15 +58,18 @@ jobs:
       && github.ref == 'refs/heads/main'
     outputs:
       version: ${{ steps.getversion.outputs.version }}
-      release_needed: ${{ steps.pypi.outputs.release_needed }}
+      pypi_done: ${{ steps.pypi.outputs.done }}
+      gh_release_done: ${{ steps.ghrelease.outputs.done }}
+      release_needed: ${{ steps.needed.outputs.release_needed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       # The same literal hatchling reads ([tool.hatch.version]);
-      # tests/test_version.py keeps it a plain string. The runner's python3 is
-      # new enough for this, so no setup-python step.
+      # tests/test_version.py keeps it a plain X.Y.Z string, and this accepts
+      # exactly that, so the artifact names below are predictable. The
+      # runner's python3 is new enough for this, so no setup-python step.
       - name: Read __version__ from src/bigfix_content_common/__init__.py
         id: getversion
         run: |
@@ -68,34 +82,68 @@ jobs:
               and any(isinstance(t, ast.Name) and t.id == "__version__" for t in n.targets)
           ))
           ')"
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-]?[0-9A-Za-z.]+)?$'; then
-            echo "::error::unexpected __version__: '$version'"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::__version__ must be X.Y.Z (tests/test_version.py), got '$version'"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "version: $version"
 
-      # PyPI, not the tag, decides: a run that tagged but failed to publish
-      # must still be able to finish on a later run. PyPI never accepts the
-      # same version twice, so "already there" means done.
-      - name: Is v<version> already on PyPI?
+      # Done on PyPI only when BOTH files are there: an upload can stop after
+      # the wheel and before the sdist.
+      - name: Are both artifacts on PyPI?
         id: pypi
         env:
           VERSION: ${{ steps.getversion.outputs.version }}
         run: |
-          code="$(curl -sS -o /dev/null -w '%{http_code}' \
+          code="$(curl -sS --retry 3 --retry-all-errors --max-time 30 \
+            -o "${RUNNER_TEMP}/pypi.json" -w '%{http_code}' \
             "https://pypi.org/pypi/bigfix-content-common/${VERSION}/json")"
           case "$code" in
-            200)
-              echo "release_needed=false" >> "$GITHUB_OUTPUT"
-              echo "${VERSION} is already on PyPI - nothing to release" ;;
             404)
-              echo "release_needed=true" >> "$GITHUB_OUTPUT"
-              echo "${VERSION} is not on PyPI yet - will release" ;;
+              echo "done=false" >> "$GITHUB_OUTPUT"
+              echo "${VERSION} is not on PyPI" ;;
+            200)
+              done="$(python3 -c '
+          import json, sys
+          names = {u["filename"] for u in json.load(open(sys.argv[1]))["urls"]}
+          v = sys.argv[2]
+          want = {f"bigfix_content_common-{v}-py3-none-any.whl", f"bigfix_content_common-{v}.tar.gz"}
+          print(str(want <= names).lower())
+          ' "${RUNNER_TEMP}/pypi.json" "$VERSION")"
+              echo "done=$done" >> "$GITHUB_OUTPUT"
+              echo "${VERSION} on PyPI with both artifacts: $done" ;;
             *)
               echo "::error::PyPI answered HTTP ${code}; not guessing"
               exit 1 ;;
           esac
+
+      - name: Does the GitHub release exist?
+        id: ghrelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.getversion.outputs.version }}
+        run: |
+          if gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "done=true" >> "$GITHUB_OUTPUT"
+            echo "release v${VERSION} exists"
+          else
+            echo "done=false" >> "$GITHUB_OUTPUT"
+            echo "no release v${VERSION} yet"
+          fi
+
+      - name: Anything left?
+        id: needed
+        env:
+          PYPI_DONE: ${{ steps.pypi.outputs.done }}
+          GH_DONE: ${{ steps.ghrelease.outputs.done }}
+        run: |
+          if [ "$PYPI_DONE" = "true" ] && [ "$GH_DONE" = "true" ]; then
+            echo "release_needed=false" >> "$GITHUB_OUTPUT"
+            echo "nothing left to release"
+          else
+            echo "release_needed=true" >> "$GITHUB_OUTPUT"
+          fi
 
   # The gates: the exact jobs that guard PRs, reused, with no polling.
   test:
@@ -122,22 +170,29 @@ jobs:
     steps:
       # Through the API, so no checkout and no git push. Idempotent: an
       # existing tag on this commit is fine; one on another commit fails,
-      # because that version was already cut from different code.
+      # because that version was already cut from different code. An
+      # annotated tag's ref points at a tag object, so dereference it first.
       - name: Create tag v<version> on this commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          existing="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${VERSION}" \
-            --jq '.object.sha' 2>/dev/null || true)"
-          if [ -z "$existing" ]; then
+          ref="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${VERSION}" \
+            --jq '.object.type + " " + .object.sha' 2>/dev/null || true)"
+          if [ -z "$ref" ]; then
             gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
               -f "ref=refs/tags/v${VERSION}" -f "sha=${GITHUB_SHA}" > /dev/null
             echo "created v${VERSION} at ${GITHUB_SHA}"
-          elif [ "$existing" = "$GITHUB_SHA" ]; then
+            exit 0
+          fi
+          read -r type sha <<< "$ref"
+          if [ "$type" = "tag" ]; then
+            sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${sha}" --jq '.object.sha')"
+          fi
+          if [ "$sha" = "$GITHUB_SHA" ]; then
             echo "v${VERSION} already points at ${GITHUB_SHA}"
           else
-            echo "::error::v${VERSION} already points at ${existing}, not ${GITHUB_SHA}; bump the version"
+            echo "::error::v${VERSION} already points at ${sha}, not ${GITHUB_SHA}; bump the version"
             exit 1
           fi
 
@@ -145,8 +200,6 @@ jobs:
     name: uv build
     needs: [version, tag]
     runs-on: ubuntu-latest
-    outputs:
-      uv-version: ${{ steps.uv.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,7 +210,6 @@ jobs:
           python-version: "3.11"
 
       - uses: ./.github/actions/install-uv # zizmor: ignore[self-repository]
-        id: uv
 
       - name: uv build (wheel + sdist)
         run: uv build
@@ -182,46 +234,55 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # pypa/gh-action-pypi-publish rather than `uv publish`: it generates and
+  # uploads PEP 740 attestations under Trusted Publishing, which uv only
+  # uploads if they already exist, and it needs nothing installed inside the
+  # one job that holds id-token: write. Same action as bigfix_prefetch.
   publish:
     name: Publish to PyPI
     needs: [version, build]
+    if: needs.version.outputs.pypi_done != 'true'
     runs-on: ubuntu-latest
     # Must match the PyPI trusted publisher's environment name exactly: PyPI
-    # checks the `environment` claim in the OIDC token. Protection rules on
-    # this environment (a required reviewer, say) gate this job only.
+    # checks the `environment` claim in the OIDC token. Its deployment-branch
+    # rule (main only) is what keeps other branches from publishing.
     environment:
       name: pypi
       url: https://pypi.org/project/bigfix-content-common/${{ needs.version.outputs.version }}/
     permissions:
-      # OIDC for Trusted Publishing; nothing else. No checkout: the job
-      # publishes the exact bytes `build` produced.
+      # OIDC for Trusted Publishing and attestations; nothing else. No
+      # checkout: the job publishes the exact bytes `build` produced.
       id-token: write
     steps:
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-
-      - name: install uv
-        env:
-          UV_VERSION: ${{ needs.build.outputs.uv-version }}
-        run: python -m pip install "uv==${UV_VERSION}"
-
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist
 
+      # then move the checksum file out, so only the wheel and sdist upload
       - name: Verify the checksums from `build`
         working-directory: dist
-        run: sha256sum -c SHA256SUMS.txt
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          mv SHA256SUMS.txt "${RUNNER_TEMP}/"
 
-      # the explicit globs keep SHA256SUMS.txt out of the upload
-      - name: uv publish (trusted publishing)
-        run: uv publish --trusted-publishing always dist/*.whl dist/*.tar.gz
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
+          # a re-run after an upload that stopped part-way skips the file
+          # already there instead of failing on it
+          skip-existing: true
 
   github-release:
     name: GitHub Release v<version>
-    needs: [version, publish]
+    needs: [version, build, publish]
+    # Runs when publish succeeded or had nothing to do (already on PyPI), so
+    # a release that failed after publishing can still be finished.
+    if: >-
+      always()
+      && needs.build.result == 'success'
+      && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+      && needs.version.outputs.gh_release_done != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -231,7 +292,7 @@ jobs:
           name: dist
           path: dist
 
-      # Idempotent: a re-run after the release exists only re-uploads assets.
+      # Idempotent: if a release appeared since `version` looked, only upload.
       - name: Create the release with the artifacts and checksums
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

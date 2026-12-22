@@ -59,7 +59,7 @@ jobs:
       # to main) takes the changed-files step above; a dispatched release
       # takes this one.
       - name: pre-commit on all files (manual dispatch)
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call'
+        if: github.event_name == 'workflow_dispatch'
         uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
         with:
           extra_args: --color=always --all-files --hook-stage manual
