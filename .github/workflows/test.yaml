@@ -24,13 +24,16 @@ concurrency:
 jobs:
   # Every supported Python on every OS: line endings and paths matter for a
   # library about file formats. Keep the versions in step with the
-  # `classifiers` list in pyproject.toml.
+  # `classifiers` list in pyproject.toml. "3.11" installs the newest 3.11.x,
+  # which satisfies requires-python >=3.11.5. macOS runs on the x64
+  # macos-26-intel image: macos-latest (arm64) jobs sit queued for long
+  # stretches.
   test:
     name: pytest (${{ matrix.os }}, ${{ matrix.python-version }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-26-intel, windows-latest]
         python-version: ["3.11", "3.12", "3.13", "3.14"]
     runs-on: ${{ matrix.os }}
     defaults:
