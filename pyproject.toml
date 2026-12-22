@@ -1,0 +1,90 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "bigfix-content-common"
+dynamic = ["version"]
+description = "Shared rules for BigFix content formats (BES, ActionScript, relevance text). Standard library only."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [
+    { name = "JGStew" },
+]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+keywords = ["bigfix", "bes", "actionscript", "relevance"]
+# Standard library only, forever: tests/test_stdlib_only.py pins this list
+# empty and forbids optional-dependencies too.
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/jgstew/bigfix-content-common"
+Repository = "https://github.com/jgstew/bigfix-content-common"
+Issues = "https://github.com/jgstew/bigfix-content-common/issues"
+
+[dependency-groups]
+dev = [
+    # tests/test_wheel_contents.py builds the wheel in-process with it
+    "hatchling>=1.27",
+    "pytest>=8",
+    "pytest-cov>=5",
+    "pytest-xdist>=3.8",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "pyright>=1.1.400",
+    "pre-commit>=3.8",
+]
+
+# The single version source; .github/workflows/tag_and_release.yaml reads it too.
+[tool.hatch.version]
+path = "src/bigfix_content_common/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bigfix_content_common"]
+
+[tool.uv]
+# A release published minutes ago is the likeliest to be a compromised one.
+exclude-newer = "7 days"
+required-version = ">=0.12"
+# The version is dynamic, so a bump in __init__.py must rebuild the editable
+# install's metadata (tests/test_version.py checks the two agree).
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/bigfix_content_common/__init__.py" }]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Coverage runs on every plain `pytest`; use `--no-cov` for a focused run.
+addopts = "-ra --strict-markers --strict-config -n auto --cov --cov-report=term-missing"
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+skip_covered = false
