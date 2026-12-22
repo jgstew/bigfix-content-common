@@ -2,7 +2,7 @@
 
 A Python library of shared rules for BigFix content formats (BES files, ActionScript and relevance text). It is not a content repository: for BigFix content itself, see [jgstew/bigfix-content](https://github.com/jgstew/bigfix-content).
 
-Standard library only, Python 3.11+, MIT licensed.
+Standard library only, Python 3.11.5+, MIT licensed.
 
 > **Status:** pre-release. This version is the project skeleton; it has no functions yet. The first contents are tracked in [#3](https://github.com/jgstew/bigfix-content-common/issues/3).
 
@@ -62,7 +62,7 @@ uv run pre-commit install    # run the hooks on every commit
 uv run pre-commit run --all-files --hook-stage manual   # everything CI runs
 ```
 
-CI runs the tests on Python 3.11 to 3.14 on Linux, macOS and Windows. Working rules for contributors, human or AI, are in [AGENTS.md](AGENTS.md).
+CI runs the tests on Python 3.11 to 3.14 on Linux, macOS (Intel) and Windows. Working rules for contributors, human or AI, are in [AGENTS.md](AGENTS.md).
 
 ## Releasing
 
