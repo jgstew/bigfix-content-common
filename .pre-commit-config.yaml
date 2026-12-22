@@ -2,6 +2,14 @@
 # Modeled on jgstew/bigfix-relevance-analyzer's config, minus the hooks that
 # only make sense there (BES example corpus, generated tables).
 # Run everything CI runs: `uv run pre-commit run --all-files --hook-stage manual`
+
+# Test fixtures keep their exact bytes: CRLF, mixed line endings, a BOM,
+# non-ASCII text, no final newline, malformed content. Every fixer here
+# (fix-files-to-ascii, end-of-file-fixer, mixed-line-ending...) would quietly
+# "fix" the very thing a test is about. .gitattributes and .editorconfig carry
+# the same exception.
+exclude: ^tests/fixtures/
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
@@ -106,6 +114,8 @@ repos:
       - id: python-no-log-warn
       - id: python-use-type-annotations
       - id: python-no-eval
+        # the stdlib guard's own tests feed it `eval(...)` source as strings
+        exclude: ^tests/test_stdlib_only\.py$
       - id: python-check-blanket-type-ignore
 
   - repo: https://github.com/abravalheri/validate-pyproject

@@ -5,3 +5,7 @@
 *.bes -text diff
 *.bes.mustache -text diff
 *.bes.template -text diff
+
+# Fixtures are test input byte for byte (see .pre-commit-config.yaml's
+# top-level exclude): never convert them.
+tests/fixtures/** -text diff
