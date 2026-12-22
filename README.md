@@ -66,7 +66,7 @@ CI runs the tests on Python 3.11 to 3.14 on Linux, macOS and Windows. Working ru
 
 ## Releasing
 
-Change `__version__` in `src/bigfix_content_common/__init__.py` in a PR and merge it to `main`. The `Tag and Release` workflow then runs the tests and pre-commit, tags `v<version>`, builds with `uv build`, publishes to PyPI through Trusted Publishing from the `pypi` environment, and creates the GitHub release with the artifacts and their SHA-256 checksums.
+Change `__version__` in `src/bigfix_content_common/__init__.py` in a PR and merge it to `main`. The `Tag and Release` workflow then runs the tests and pre-commit, tags `v<version>`, builds with `uv build`, publishes to PyPI through Trusted Publishing (with PEP 740 attestations) from the `pypi` environment, and creates the GitHub release with the artifacts and their SHA-256 checksums.
 
 ## License
 

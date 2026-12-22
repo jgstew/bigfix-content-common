@@ -18,6 +18,8 @@ hatchling, standard library only.
 - `tests/test_stdlib_only.py` -- the stdlib-only guard
 - `tests/test_wheel_contents.py` -- the wheel ships only the package,
   `py.typed`, the license and metadata
+- `tests/fixtures/` -- test input kept byte for byte; pre-commit,
+  `.gitattributes` and `.editorconfig` all leave it alone
 
 ## Commands
 
@@ -63,6 +65,14 @@ Keep pre-commit green rather than skipping hooks.
   (`fail_under = 100`). Cover edge cases: empty input, quotes, `%`, control
   characters, CRLF, a BOM, non-ASCII text, malformed files. Don't paper over
   a gap with `# pragma: no cover`; test it or remove the code.
+- **Edge-case input lives in `tests/fixtures/`.** CRLF, mixed endings, a
+  BOM, non-ASCII, a missing final newline: the hooks would "fix" any of these
+  anywhere else (`fix-files-to-ascii` turns a literal e-acute into `e`). In
+  `.py` files, write non-ASCII and control characters as escapes (`"\u00e9"`,
+  `"\r\n"`, `"\ufeff"`), and read fixtures as bytes or with an explicit
+  `encoding` and `newline=""`.
+- **Test helpers go in `tests/conftest.py`.** The `name-tests-test` hook
+  fails on any other non-`test_*.py` module under `tests/`.
 - **Typed.** The package ships `py.typed`; mypy and pyright both run strict.
 - **Cross-platform.** CI runs Python 3.11-3.14 on Linux, macOS and Windows.
   Be explicit about encodings and newlines (`encoding="utf-8"`, bytes where
@@ -76,5 +86,6 @@ Keep pre-commit green rather than skipping hooks.
 The version lives only in `src/bigfix_content_common/__init__.py`
 (`__version__`). A version change merged to `main` triggers
 `.github/workflows/tag_and_release.yaml`: tests and pre-commit, then tag,
-`uv build`, PyPI through Trusted Publishing (the `pypi` environment), and the
-GitHub release.
+`uv build`, PyPI through Trusted Publishing with attestations (the `pypi`
+environment, limited to `main`), and the GitHub release. A failed release
+can be finished by re-running it; each step checks what is already done.
