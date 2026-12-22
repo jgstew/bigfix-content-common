@@ -1,0 +1,245 @@
+---
+# Releases on a version bump. Nothing here bumps the version: change
+# `__version__` in src/bigfix_content_common/__init__.py in a PR, merge it to
+# main, and this workflow does the rest:
+#
+#   version -> [test, pre-commit] -> tag -> build -> publish -> github-release
+#
+# PyPI is reached through Trusted Publishing (OIDC): there is no API token to
+# store. It needs, once, a PyPI (pending) publisher for this repository with
+# workflow `tag_and_release.yaml` and environment `pypi`, and a `pypi`
+# environment in the repository settings. Only the `publish` job runs in that
+# environment and only it can mint an OIDC token.
+name: Tag and Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "pyproject.toml"
+      - "uv.lock"
+      - "src/**"
+      - ".github/actions/**"
+      - ".github/workflows/tag_and_release.yaml"
+      - ".github/workflows/test.yaml"
+      - ".github/workflows/pre-commit.yaml"
+  # re-run path for a release that failed part-way; every job below is
+  # idempotent, and nothing happens if the version is already on PyPI
+  workflow_dispatch:
+
+# The called test and pre-commit workflows need to read the repository. Jobs
+# that need more ask for it themselves, and only for themselves.
+permissions:
+  contents: read
+
+concurrency:
+  # One release at a time, repo-wide, and never cancel one mid-flight.
+  group: release
+
+jobs:
+  version:
+    name: Is this version unreleased?
+    runs-on: ubuntu-latest
+    # fork guard, and main guard: workflow_dispatch can start from any branch
+    if: >-
+      github.repository == 'jgstew/bigfix-content-common'
+      && github.ref == 'refs/heads/main'
+    outputs:
+      version: ${{ steps.getversion.outputs.version }}
+      release_needed: ${{ steps.pypi.outputs.release_needed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The same literal hatchling reads ([tool.hatch.version]);
+      # tests/test_version.py keeps it a plain string. The runner's python3 is
+      # new enough for this, so no setup-python step.
+      - name: Read __version__ from src/bigfix_content_common/__init__.py
+        id: getversion
+        run: |
+          version="$(python3 -c '
+          import ast, pathlib
+          tree = ast.parse(pathlib.Path("src/bigfix_content_common/__init__.py").read_text())
+          print(next(
+              n.value.value for n in tree.body
+              if isinstance(n, ast.Assign)
+              and any(isinstance(t, ast.Name) and t.id == "__version__" for t in n.targets)
+          ))
+          ')"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-]?[0-9A-Za-z.]+)?$'; then
+            echo "::error::unexpected __version__: '$version'"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "version: $version"
+
+      # PyPI, not the tag, decides: a run that tagged but failed to publish
+      # must still be able to finish on a later run. PyPI never accepts the
+      # same version twice, so "already there" means done.
+      - name: Is v<version> already on PyPI?
+        id: pypi
+        env:
+          VERSION: ${{ steps.getversion.outputs.version }}
+        run: |
+          code="$(curl -sS -o /dev/null -w '%{http_code}' \
+            "https://pypi.org/pypi/bigfix-content-common/${VERSION}/json")"
+          case "$code" in
+            200)
+              echo "release_needed=false" >> "$GITHUB_OUTPUT"
+              echo "${VERSION} is already on PyPI - nothing to release" ;;
+            404)
+              echo "release_needed=true" >> "$GITHUB_OUTPUT"
+              echo "${VERSION} is not on PyPI yet - will release" ;;
+            *)
+              echo "::error::PyPI answered HTTP ${code}; not guessing"
+              exit 1 ;;
+          esac
+
+  # The gates: the exact jobs that guard PRs, reused, with no polling.
+  test:
+    name: Test
+    needs: version
+    if: needs.version.outputs.release_needed == 'true'
+    uses: ./.github/workflows/test.yaml # zizmor: ignore[self-repository]
+
+  pre-commit:
+    name: pre-commit
+    needs: version
+    if: needs.version.outputs.release_needed == 'true'
+    uses: ./.github/workflows/pre-commit.yaml # zizmor: ignore[self-repository]
+    with:
+      # a newly published advisory is not this release's to fix
+      skip-hooks: uv-audit
+
+  tag:
+    name: Tag v<version>
+    needs: [version, test, pre-commit]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Through the API, so no checkout and no git push. Idempotent: an
+      # existing tag on this commit is fine; one on another commit fails,
+      # because that version was already cut from different code.
+      - name: Create tag v<version> on this commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${VERSION}" \
+            --jq '.object.sha' 2>/dev/null || true)"
+          if [ -z "$existing" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f "ref=refs/tags/v${VERSION}" -f "sha=${GITHUB_SHA}" > /dev/null
+            echo "created v${VERSION} at ${GITHUB_SHA}"
+          elif [ "$existing" = "$GITHUB_SHA" ]; then
+            echo "v${VERSION} already points at ${GITHUB_SHA}"
+          else
+            echo "::error::v${VERSION} already points at ${existing}, not ${GITHUB_SHA}; bump the version"
+            exit 1
+          fi
+
+  build:
+    name: uv build
+    needs: [version, tag]
+    runs-on: ubuntu-latest
+    outputs:
+      uv-version: ${{ steps.uv.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - uses: ./.github/actions/install-uv # zizmor: ignore[self-repository]
+        id: uv
+
+      - name: uv build (wheel + sdist)
+        run: uv build
+
+      - name: The artifacts carry the tagged version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          ls dist
+          test -f "dist/bigfix_content_common-${VERSION}-py3-none-any.whl"
+          test -f "dist/bigfix_content_common-${VERSION}.tar.gz"
+
+      - name: SHA-256 checksums
+        working-directory: dist
+        run: |
+          sha256sum ./*.whl ./*.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish to PyPI
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    # Must match the PyPI trusted publisher's environment name exactly: PyPI
+    # checks the `environment` claim in the OIDC token. Protection rules on
+    # this environment (a required reviewer, say) gate this job only.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/bigfix-content-common/${{ needs.version.outputs.version }}/
+    permissions:
+      # OIDC for Trusted Publishing; nothing else. No checkout: the job
+      # publishes the exact bytes `build` produced.
+      id-token: write
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: install uv
+        env:
+          UV_VERSION: ${{ needs.build.outputs.uv-version }}
+        run: python -m pip install "uv==${UV_VERSION}"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Verify the checksums from `build`
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS.txt
+
+      # the explicit globs keep SHA256SUMS.txt out of the upload
+      - name: uv publish (trusted publishing)
+        run: uv publish --trusted-publishing always dist/*.whl dist/*.tar.gz
+
+  github-release:
+    name: GitHub Release v<version>
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      # Idempotent: a re-run after the release exists only re-uploads assets.
+      - name: Create the release with the artifacts and checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if gh release view "v${VERSION}" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "v${VERSION}" --repo "$GITHUB_REPOSITORY" --clobber dist/*
+          else
+            gh release create "v${VERSION}" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --title "v${VERSION}" --generate-notes dist/*
+          fi

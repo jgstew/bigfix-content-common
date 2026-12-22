@@ -1,0 +1,122 @@
+---
+name: test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+  # so .github/workflows/tag_and_release.yaml can gate a release on these
+  # exact jobs rather than polling for other checks to go green
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # github.workflow is the *caller's* name when tag_and_release.yaml calls
+  # this file, so a release gate never shares a group with (and is never
+  # cancelled by) the ordinary push run on main.
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Every supported Python on every OS: line endings and paths matter for a
+  # library about file formats. Keep the versions in step with the
+  # `classifiers` list in pyproject.toml.
+  test:
+    name: pytest (${{ matrix.os }}, ${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      # use the interpreter setup-python installed, never a downloaded one
+      UV_PYTHON: ${{ matrix.python-version }}
+      UV_PYTHON_DOWNLOADS: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - uses: ./.github/actions/install-uv # zizmor: ignore[self-repository]
+
+      - name: uv sync --locked
+        run: uv sync --locked
+
+      # flags, line and branch coverage, and fail_under = 100 all live in
+      # pyproject.toml, not here
+      - name: pytest
+        run: uv run --frozen pytest
+
+  lint:
+    name: ruff, mypy and pyright
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.11"
+      UV_PYTHON_DOWNLOADS: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # the oldest supported version, matching mypy's and pyright's pythonVersion
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - uses: ./.github/actions/install-uv # zizmor: ignore[self-repository]
+
+      - name: uv sync --locked
+        run: uv sync --locked
+
+      - name: ruff check
+        run: uv run --frozen ruff check .
+
+      - name: ruff format --check
+        run: uv run --frozen ruff format --check .
+
+      - name: mypy (strict)
+        run: uv run --frozen mypy
+
+      - name: pyright (strict)
+        run: uv run --frozen pyright
+
+  # Exercise the artifact a release would ship, not just the source tree.
+  build:
+    name: uv build and smoke-test the wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - uses: ./.github/actions/install-uv # zizmor: ignore[self-repository]
+
+      - name: uv build (wheel + sdist)
+        run: uv build
+
+      - name: install the built wheel and import it
+        run: |
+          uv venv --python 3.11 "${RUNNER_TEMP}/wheeltest"
+          VIRTUAL_ENV="${RUNNER_TEMP}/wheeltest" uv pip install dist/*.whl
+          "${RUNNER_TEMP}/wheeltest/bin/python" -c \
+            "import bigfix_content_common as m; print(m.__version__)"
+
+      # cheap, and makes a test run's hashes comparable to the released ones
+      - name: sha256 of the built artifacts
+        run: sha256sum dist/*

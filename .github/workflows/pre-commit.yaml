@@ -1,0 +1,68 @@
+---
+name: pre-commit
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+  # so .github/workflows/tag_and_release.yaml can gate a release on this job
+  workflow_call:
+    inputs:
+      skip-hooks:
+        description: >-
+          Comma-separated hook ids to skip, on top of no-commit-to-branch
+          (which always fails on main).
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  # github.workflow is the *caller's* name when tag_and_release.yaml calls
+  # this file, so a release gate never shares a group with (and is never
+  # cancelled by) the ordinary push run on main.
+  group: pre-commit-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pre-commit:
+    runs-on: ubuntu-latest
+    env:
+      SKIP: ${{ inputs.skip-hooks && format('no-commit-to-branch,{0}', inputs.skip-hooks) || 'no-commit-to-branch' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      # the local hooks (pytest, mypy, pyright, uv lock --check) call uv
+      - uses: ./.github/actions/install-uv # zizmor: ignore[self-repository]
+
+      - name: pre-commit on the changed files
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
+        with:
+          extra_args: >-
+            --color=always
+            --from-ref ${{ github.event.pull_request.base.sha || github.event.before }}
+            --to-ref ${{ github.event.pull_request.head.sha || github.sha }}
+            --hook-stage manual
+
+      # A called workflow sees its caller's event, so the release gate (a push
+      # to main) takes the changed-files step above; a dispatched release
+      # takes this one.
+      - name: pre-commit on all files (manual dispatch)
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call'
+        uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
+        with:
+          extra_args: --color=always --all-files --hook-stage manual
+
+      - name: prune unused hook environments before the cache is saved
+        run: pre-commit gc
