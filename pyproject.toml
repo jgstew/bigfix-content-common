@@ -55,6 +55,11 @@ path = "src/bigfix_content_common/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/bigfix_content_common"]
 
+# The sdist carries what it takes to build and test the package, and nothing
+# else (no CI files, no local clutter).
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "README.md", "LICENSE", "pyproject.toml"]
+
 [tool.uv]
 # A release published minutes ago is the likeliest to be a compromised one.
 exclude-newer = "7 days"
