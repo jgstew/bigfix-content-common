@@ -1,0 +1,36 @@
+---
+# The 7-day cooldown matches `exclude-newer` in pyproject.toml: a release
+# published minutes ago is the likeliest to be a compromised one.
+version: 2
+updates:
+  # "uv", not "pip": uv.lock is what CI installs from (uv sync --locked)
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+
+  # Updates each hook's `rev:`, including the uv-pre-commit rev that sets the
+  # uv version CI installs. GitHub does not support `cooldown` for this
+  # ecosystem yet, so review these before merging.
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"

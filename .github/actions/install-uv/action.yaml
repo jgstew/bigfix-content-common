@@ -1,0 +1,48 @@
+---
+name: install uv
+description: >-
+  Install the uv version pinned by the astral-sh/uv-pre-commit `rev` in
+  .pre-commit-config.yaml, so there is one place to bump uv. Needs a checkout
+  and a Python with pip (actions/setup-python) first.
+outputs:
+  version:
+    description: the uv version installed
+    value: ${{ steps.read.outputs.version }}
+runs:
+  using: composite
+  steps:
+    # `rev` is SHA-pinned with a trailing `# X.Y.Z` comment (Dependabot keeps
+    # it in step), so the version comes from that comment; fall back to the
+    # bare `rev` for a tag-pinned rev. awk rather than a yaml parser so it
+    # needs nothing installed first. Same reader as the analyzer's workflows.
+    - name: read uv version from .pre-commit-config.yaml
+      id: read
+      shell: bash
+      run: |
+        UV_VERSION="$(awk '
+          /^[[:space:]]*-[[:space:]]*repo:.*astral-sh\/uv-pre-commit[[:space:]]*$/ { found = 1; next }
+          found && $1 == "rev:" {
+            if (match($0, /#[ \t]*(frozen:[ \t]*)?[vV]?[0-9]+(\.[0-9]+)*/)) {
+              ver = substr($0, RSTART, RLENGTH)
+              sub(/^#[ \t]*(frozen:[ \t]*)?[vV]?/, "", ver)
+            } else {
+              ver = $2
+              gsub(/["'\'']/, "", ver)
+              sub(/^[vV]/, "", ver)
+            }
+            print ver
+            exit
+          }
+        ' .pre-commit-config.yaml)"
+        if [ -z "$UV_VERSION" ]; then
+          echo "::error::could not read the astral-sh/uv-pre-commit version from .pre-commit-config.yaml"
+          exit 1
+        fi
+        echo "version=$UV_VERSION" >> "$GITHUB_OUTPUT"
+        echo "uv version: $UV_VERSION"
+
+    - name: install uv
+      shell: bash
+      env:
+        UV_VERSION: ${{ steps.read.outputs.version }}
+      run: python -m pip install "uv==${UV_VERSION}"
