@@ -10,7 +10,8 @@ cross-project tracker
 
 `bigfix-content-common` (imported as `bigfix_content_common`) is the shared
 base library of the BigFix Python projects: the pure rules for BigFix content
-formats (BES files, ActionScript, relevance *text*). Python 3.11+, MIT,
+formats (BES files, ActionScript, relevance *text*). Python 3.11.5+ (the
+floor shared by the BigFix projects: fixed soupsieve releases need it), MIT,
 hatchling, standard library only.
 
 - `src/bigfix_content_common/` -- the package; `__version__` in `__init__.py`
@@ -74,7 +75,7 @@ Keep pre-commit green rather than skipping hooks.
 - **Test helpers go in `tests/conftest.py`.** The `name-tests-test` hook
   fails on any other non-`test_*.py` module under `tests/`.
 - **Typed.** The package ships `py.typed`; mypy and pyright both run strict.
-- **Cross-platform.** CI runs Python 3.11-3.14 on Linux, macOS and Windows.
+- **Cross-platform.** CI runs Python 3.11-3.14 on Linux, macOS (Intel) and Windows.
   Be explicit about encodings and newlines (`encoding="utf-8"`, bytes where
   line endings matter).
 - **Don't create or switch git branches, merge, tag or release** without the

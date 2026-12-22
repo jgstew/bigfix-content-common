@@ -9,7 +9,7 @@ description = "Shared rules for BigFix content formats (BES, ActionScript, relev
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 authors = [
     { name = "JGStew" },
 ]
